@@ -402,7 +402,10 @@
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-title" id="title-chart-reg">Pendientes Sin Novedad por Regional (Prioridad de Visita)</div>
+        <div class="card-title">
+          <span id="title-chart-reg">Pendientes Sin Novedad por Regional × Mes</span>
+          <button class="btn btn-navy btn-sm" onclick="exportMatrizRegionalMes()">📥 Excel</button>
+        </div>
         <div id="chart-reg"></div>
       </div>
       <div class="card">
@@ -1005,33 +1008,73 @@ function renderPanel() {
   document.getElementById('overlap-note').innerHTML =
     `${scopeBadge}<strong>Base Limpia Sin Duplicados (SFUN + NOVEDADES PISCO + Otros + Gestión Diaria):</strong> <strong>${k.total_registros.toLocaleString('en-US')} contratos únicos</strong> (<strong>${k.titulares_unicos.toLocaleString('en-US')} titulares</strong>): <strong>PREVISIÓN (${k.total_prevision.toLocaleString('en-US')})</strong> + <strong>INICIAL exclusivos (${k.total_inicial.toLocaleString('en-US')})</strong>. Se depuraron automáticamente <strong>${k.solapados.toLocaleString('en-US')} duplicados</strong> entre Inicial y Previsión (<strong>${solapSinNov.toLocaleString('en-US')}</strong> en Ruta Sin Novedad), conservando su ID Relacionado. El cruce con <strong>📱 NOVEDADES PISCO</strong> encontró <strong>${k.pisco_base_total.toLocaleString('en-US')} contratos</strong> ya gestionados en Cobro Móvil: <strong>${k.confirmadas_pisco} Ventas Confirmadas</strong> y <strong>${k.novedades_pisco} Novedades</strong>.`;
 
-  // Gráfica 1: por Regional (si Nacional) o por Sede/Ciudad (si eligió una Regional!)
-  if (gReg) {
-    document.getElementById('title-chart-reg').textContent = `Pendientes Sin Novedad por Sede / Ciudad — ${gReg}`;
-    const bySede = {};
+  // Cuadro 1: Matriz Regional × Mes (≤ Octubre | Noviembre | Diciembre | Total) — o Sede × Mes si hay regional seleccionada
+  {
+    const isSede = Boolean(gReg);
+    document.getElementById('title-chart-reg').textContent = isSede
+      ? `Pendientes Sin Novedad por Sede × Mes — ${gReg}`
+      : 'Pendientes Sin Novedad por Regional × Mes';
+    const byKey = {};
     sinNov.forEach(x => {
-      const s = x.sd || 'SIN SEDE';
-      if (!bySede[s]) bySede[s] = { lbl: s, sin_nov: 0, oct_prio: 0 };
-      bySede[s].sin_nov++;
-      if (x.po <= 2) bySede[s].oct_prio++;
+      const kLbl = isSede ? (x.sd || 'SIN SEDE') : (x.rg || 'SIN REGIONAL');
+      if (!byKey[kLbl]) byKey[kLbl] = { lbl: kLbl, oct: 0, nov: 0, dic: 0, otr: 0, tot: 0 };
+      byKey[kLbl].tot++;
+      if (x.po <= 2) byKey[kLbl].oct++;
+      else if (x.md === '2026-11') byKey[kLbl].nov++;
+      else if (x.md === '2026-12') byKey[kLbl].dic++;
+      else byKey[kLbl].otr++;
     });
-    const listS = Object.values(bySede).sort((a, b) => b.sin_nov - a.sin_nov).slice(0, 12);
-    const maxS = Math.max(1, ...listS.map(r => r.sin_nov));
-    document.getElementById('chart-reg').innerHTML = listS.map(r => `
-      <div class="bar-row">
-        <div class="bar-lbl" title="${esc(r.lbl)}">${esc(r.lbl)}</div>
-        <div class="bar-track"><div class="bar-fill" style="width:${(r.sin_nov/maxS*100).toFixed(1)}%;background:linear-gradient(90deg,#1E40AF,#3B82F6)"></div></div>
-        <div class="bar-num">${r.sin_nov.toLocaleString('en-US')} <span style="color:#D97706;font-size:10.5px">(${r.oct_prio} oct)</span></div>
-      </div>`).join('') || '<p style="color:#64748B;font-size:13px">Sin pendientes en esta regional.</p>';
-  } else {
-    document.getElementById('title-chart-reg').textContent = 'Pendientes Sin Novedad por Regional (Prioridad de Visita)';
-    const maxReg = Math.max(1, ...DATA.reg_summary.map(r => r.sin_nov));
-    document.getElementById('chart-reg').innerHTML = DATA.reg_summary.slice(0, 12).map(r => `
-      <div class="bar-row" style="cursor:pointer" onclick="document.getElementById('dl-reg-global').value='${esc(r.regional)}';syncGlobalRegLabel()">
-        <div class="bar-lbl" title="${esc(r.regional)}">${esc(r.regional)}</div>
-        <div class="bar-track"><div class="bar-fill" style="width:${(r.sin_nov/maxReg*100).toFixed(1)}%;background:linear-gradient(90deg,#1E40AF,#3B82F6)"></div></div>
-        <div class="bar-num">${r.sin_nov.toLocaleString('en-US')} <span style="color:#D97706;font-size:10.5px">(${r.oct_prio} oct)</span></div>
-      </div>`).join('');
+    const rowsM = Object.values(byKey).sort((a, b) => b.tot - a.tot);
+    const hasOtr = rowsM.some(r => r.otr > 0);
+    let tOct = 0, tNov = 0, tDic = 0, tOtr = 0, tTot = 0;
+    const bodyHtml = rowsM.map(r => {
+      tOct += r.oct; tNov += r.nov; tDic += r.dic; tOtr += r.otr; tTot += r.tot;
+      const lblEsc = esc(r.lbl);
+      const clickRow = isSede
+        ? `jumpSedeMes('${lblEsc}','ALL')`
+        : `jumpRegMes('${lblEsc}','ALL')`;
+      const clickOct = isSede ? `jumpSedeMes('${lblEsc}','OCT')` : `jumpRegMes('${lblEsc}','OCT')`;
+      const clickNov = isSede ? `jumpSedeMes('${lblEsc}','NOV')` : `jumpRegMes('${lblEsc}','NOV')`;
+      const clickDic = isSede ? `jumpSedeMes('${lblEsc}','DIC')` : `jumpRegMes('${lblEsc}','DIC')`;
+      return `<tr>
+        <td style="cursor:pointer" onclick="${clickRow}"><strong>${lblEsc}</strong></td>
+        <td class="num" style="cursor:pointer" onclick="${clickOct}">${r.oct ? `<span class="badge b-oct">${r.oct.toLocaleString('en-US')}</span>` : '<span style="color:#94A3B8">0</span>'}</td>
+        <td class="num" style="cursor:pointer" onclick="${clickNov}">${r.nov ? `<span class="badge b-med">${r.nov.toLocaleString('en-US')}</span>` : '<span style="color:#94A3B8">0</span>'}</td>
+        <td class="num" style="cursor:pointer" onclick="${clickDic}">${r.dic ? `<span class="badge b-pay">${r.dic.toLocaleString('en-US')}</span>` : '<span style="color:#94A3B8">0</span>'}</td>
+        ${hasOtr ? `<td class="num">${r.otr ? r.otr.toLocaleString('en-US') : '<span style="color:#94A3B8">0</span>'}</td>` : ''}
+        <td class="num" style="cursor:pointer" onclick="${clickRow}"><strong>${r.tot.toLocaleString('en-US')}</strong></td>
+      </tr>`;
+    }).join('');
+    if (rowsM.length) {
+      document.getElementById('chart-reg').innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>${isSede ? 'Sede / Ciudad' : 'Regional'}</th>
+                <th class="num">≤ Octubre</th>
+                <th class="num">Noviembre</th>
+                <th class="num">Diciembre</th>
+                ${hasOtr ? '<th class="num">Otros</th>' : ''}
+                <th class="num">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bodyHtml}
+              <tr style="background:#DBEAFE;font-weight:800">
+                <td>TOTAL</td>
+                <td class="num" style="cursor:pointer" onclick="switchTab('ruta');setRutaQuick('OCT')">${tOct.toLocaleString('en-US')}</td>
+                <td class="num" style="cursor:pointer" onclick="switchTab('ruta');setRutaQuick('NOV')">${tNov.toLocaleString('en-US')}</td>
+                <td class="num" style="cursor:pointer" onclick="switchTab('ruta');setRutaQuick('DIC')">${tDic.toLocaleString('en-US')}</td>
+                ${hasOtr ? `<td class="num">${tOtr.toLocaleString('en-US')}</td>` : ''}
+                <td class="num" style="cursor:pointer" onclick="switchTab('ruta');setRutaQuick('ALL')">${tTot.toLocaleString('en-US')}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>`;
+    } else {
+      document.getElementById('chart-reg').innerHTML = '<p style="color:#64748B;font-size:13px">Sin pendientes en esta regional.</p>';
+    }
   }
 
   // Gráfica 2: Causales dinámicas según Regional
@@ -1222,6 +1265,47 @@ function jumpRutaMes(mes) {
   const sel = document.getElementById('f-mes');
   if (sel) sel.value = mes;
   renderRuta(1);
+}
+
+function jumpRegMes(reg, quickMode) {
+  const gsel = document.getElementById('dl-reg-global');
+  if (gsel) gsel.value = reg;
+  syncGlobalRegLabel();
+  switchTab('ruta');
+  setRutaQuick(quickMode || 'ALL');
+}
+
+function jumpSedeMes(sede, quickMode) {
+  switchTab('ruta');
+  setRutaQuick(quickMode || 'ALL');
+  const sEl = document.getElementById('f-sede');
+  if (sEl) sEl.value = sede;
+  renderRuta(1);
+}
+
+function exportMatrizRegionalMes() {
+  const gReg = getGlobalReg();
+  const sinNov = DATA.records.filter(x => x.ct === 'SIN_NOVEDAD' && (!gReg || x.rg === gReg));
+  const isSede = Boolean(gReg);
+  const byKey = {};
+  sinNov.forEach(x => {
+    const kLbl = isSede ? (x.sd || 'SIN SEDE') : (x.rg || 'SIN REGIONAL');
+    if (!byKey[kLbl]) byKey[kLbl] = { lbl: kLbl, oct: 0, nov: 0, dic: 0, otr: 0, tot: 0 };
+    byKey[kLbl].tot++;
+    if (x.po <= 2) byKey[kLbl].oct++;
+    else if (x.md === '2026-11') byKey[kLbl].nov++;
+    else if (x.md === '2026-12') byKey[kLbl].dic++;
+    else byKey[kLbl].otr++;
+  });
+  const list = Object.values(byKey).sort((a, b) => b.tot - a.tot);
+  let tOct = 0, tNov = 0, tDic = 0, tOtr = 0, tTot = 0;
+  const rows = list.map(r => {
+    tOct += r.oct; tNov += r.nov; tDic += r.dic; tOtr += r.otr; tTot += r.tot;
+    return [r.lbl, r.oct, r.nov, r.dic, r.otr, r.tot];
+  });
+  rows.push(['TOTAL', tOct, tNov, tDic, tOtr, tTot]);
+  const hdr = [isSede ? 'Sede / Ciudad' : 'Regional', '<= Octubre', 'Noviembre', 'Diciembre', 'Otros / Sin Fecha', 'Total'];
+  downloadExcelXML('Pendientes_Sin_Novedad_Regional_x_Mes' + slugReg(gReg) + '.xls', [{ name:'Regional_x_Mes', headers:hdr, rows, moneyCols:[] }]);
 }
 
 function jumpOtros() {
